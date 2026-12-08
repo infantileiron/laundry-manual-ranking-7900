@@ -18,6 +18,20 @@ python3 -m unittest
 
 正常样例首条结果为 `CL-H-LINT`。异常样例结果为空或需澄清。
 
+## 两百条长交接问题发布前预演
+
+`python3 -m app rehearse` 会按题述形态确定性生成滨河、塔东两店各 2000 册（共 4000 页，同故障模板页互为近似、按页号排序）与 200 条带设备编号的整段交接描述，然后走真实链路：草稿导入 → 暂存策略 → `preview` 200 条样例（发布前预演）→ `require_match` 严格发布 → 200 次 `search` 连续查询。报告输出每条批次的命中数与耗时，全部首条引用为描述对应原页且预演批 ≤20 秒时退出码为 0，否则为 3。
+
+```sh
+python3 -m app rehearse                      # 全规模 4000 页 / 200 问，临时库
+python3 -m app rehearse --questions 20 --manuals-per-store 200
+python3 -m app rehearse --rehearse-db data/rehearsal.sqlite3
+```
+
+检索对长描述中的设备编号做了独立的、不被共享故障词面稀释的精确编号通道（见 `app/domain/index.py`）：编号在记录 id、`device_no` 类字段或正文任一位置出现均可认回；同模板近似页不再因得分持平、按页号排序而抢走第一条。
+
+换版原子性与并发一致性由发布事务和每查询快照保证：发布在单个 SQLite 事务内写入新版本与索引并翻转 `live` 指针，中途失败整体回滚、旧版仍可查；查询在同一读事务内读取一个 generation 的校验快照，回答中的全部引用只可能来自同一版手册（回归见 `tests/test_rehearsal.py`、`tests/test_version_consistency.py`）。
+
 ## 业务流程
 
 - 07:30 店长清点滨河、塔东两店的日常操作说明和当前印发页。

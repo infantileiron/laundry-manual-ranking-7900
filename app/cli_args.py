@@ -40,4 +40,10 @@ def parser():
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument("--port", default=8000, type=int)
     serve.add_argument("--seed", action="store_true")
+    rehearse = commands.add_parser("rehearse", help="Generate the two-store scenario and rehearse 200 long questions")
+    rehearse.add_argument("--questions", type=int, default=200)
+    rehearse.add_argument("--manuals-per-store", type=int, default=2000)
+    rehearse.add_argument("--seed", type=int, default=20261208)
+    rehearse.add_argument("--rehearse-db", default=None, help="Persist the scenario database at this path")
+    rehearse.add_argument("--no-publish", action="store_true", help="Run only the pre-release preview batch")
     return root

@@ -64,6 +64,9 @@ def command_handler(args, service, actor):
 def main(argv=None):
     args = parser().parse_args(argv)
     logging.basicConfig(level=logging.WARNING)
+    if args.command == "rehearse":
+        from app.rehearsal import run_namespace
+        return run_namespace(args)
     try:
         actor = cli_actor(args.actor, args.role)
         service = CatalogService(args.db)

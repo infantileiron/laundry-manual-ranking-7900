@@ -1,13 +1,10 @@
-import re
 from hashlib import sha256
 import json
-import unicodedata
 
+from .index import QUERY_TEXT_MAX, get_index
+from .text import normalize, terms
 
-PHRASES = {"集毛盒": "绒屑盒", "洗衣液": "洗涤剂", "滤网": "过滤网"}
 FOLLOWUPS = ("该页", "这一步", "上面", "那里", "该处", "这一项")
-ASCII = re.compile(r"[a-z0-9]{2,}")
-CJK = re.compile(r"[\u3400-\u9fff]+")
 
 
 def bounded(value, label, maximum):
@@ -18,21 +15,6 @@ def bounded(value, label, maximum):
 
 def principal(context):
     return bounded(context.get("actor", "demo-viewer"), "操作人", 100)
-
-
-def normalize(text):
-    output = unicodedata.normalize("NFKC", text).casefold()
-    for raw, normalized in PHRASES.items():
-        output = output.replace(raw, normalized)
-    return output
-
-
-def terms(text):
-    text = normalize(text)
-    tokens = set(ASCII.findall(text))
-    for segment in CJK.findall(text):
-        tokens.update(segment[index:index + 2] for index in range(len(segment) - 1))
-    return tokens
 
 
 def _authorized(manual, actor, branch):
@@ -78,7 +60,7 @@ def _followup(query, records, visible, branch, actor, context):
 
 def evaluate(query, records, policy, context):
     branch = bounded(query.get("branch"), "直营网点", 50)
-    text = normalize(bounded(query.get("text"), "问题", 300))
+    text = normalize(bounded(query.get("text"), "问题", QUERY_TEXT_MAX))
     actor = principal(context)
     cutoff = policy.get("cutoff")
     if type(cutoff) is not int or not 1 <= cutoff <= 20 or type(policy.get("enabled")) is not bool:
@@ -93,16 +75,36 @@ def evaluate(query, records, policy, context):
         return _reply(invalid)
     opening = query.get("previous_turn") is not None and any(marker in text for marker in FOLLOWUPS)
     query_terms = terms(text)
+    index = get_index(records, context.get("index_key"))
+    # Device numbers inside a long handover paragraph are the decisive key.
+    # The bonus is uncapped and identifier-specific; shared fault boilerplate
+    # can no longer tie a group of same-template pages and win by page order.
+    code_bonus = index.code_bonus(text)
     ranked = []
     for row in visible.values():
-        tag_matches = {tag for tag in row["tags"] if normalize(tag) in text}
-        evidence = query_terms.intersection(terms(row["section"] + " " + row["text"]))
-        score = 3 * len(tag_matches) + min(len(evidence), 6)
-        if opening and previous and previous["manual"] == row["id"]:
+        rid = row["id"]
+        raw_tags = row.get("tags") or []
+        norm_tags = index.norm_tags.get(rid)
+        if isinstance(raw_tags, list) and norm_tags is not None and len(norm_tags) == len(raw_tags):
+            tag_matches = {tag for tag, normalized_tag in zip(raw_tags, norm_tags)
+                           if isinstance(tag, str) and normalized_tag is not None
+                           and normalized_tag in text}
+        else:
+            tag_matches = {tag for tag in raw_tags
+                           if isinstance(tag, str) and normalize(tag) in text}
+        doc_terms = index.lex_terms.get(rid)
+        if doc_terms is None:
+            doc_terms = terms((row.get("section") or "") + " " + (row.get("text") or ""))
+        evidence = query_terms.intersection(doc_terms)
+        score = 3 * len(tag_matches) + min(len(evidence), 6) + code_bonus.get(rid, 0)
+        if opening and previous and previous["manual"] == rid:
             score += max(cutoff, 4)
         if score >= cutoff:
-            ranked.append((-score, row["id"], _citation(row, score, tag_matches)))
+            ranked.append((-score, rid, row, score, tag_matches))
     if not ranked:
         return _reply("access_or_evidence_unavailable")
-    ordered = [item for _, _, item in sorted(ranked)[:3]]
+    # Only the top three citations are materialized; ordering is score desc,
+    # then record id asc (the deterministic page-order tie break).
+    top = sorted(ranked, key=lambda item: (item[0], item[1]))[:3]
+    ordered = [_citation(row, score, matched) for _, _, row, score, matched in top]
     return _reply(None, ordered)
